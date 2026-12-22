@@ -3,6 +3,7 @@ import pathlib
 import struct
 import sys
 import unittest
+from unittest import mock
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -14,6 +15,7 @@ from retro18_display import (
     format_cpu_ram_text,
     format_ticker_item,
     generate_scroll_frames,
+    Retro18Display,
     SystemStatsMonitor,
 )
 from retro18_lyrics import parse_lrc, render_punch_frame_for_line, split_into_punch_phrases
@@ -100,6 +102,56 @@ class TestRetro18Display(unittest.TestCase):
             encode_7seg_text("19.45.30", align="right"),
             bytes([0x00, 0x00, 0x00, 0x06, 0x6F | 0x80, 0x66, 0x6D | 0x80, 0x4F, 0x3F]),
         )
+
+    def test_hid_stale_handle_raises_oserror_for_reconnect(self) -> None:
+        class FakeHidDevice:
+            def __init__(self, write_rc: int = 64, read_effects=None) -> None:
+                self.write_rc = write_rc
+                self.read_effects = list(read_effects or [[]])
+                self.closed = False
+
+            def write(self, data: bytes) -> int:
+                return self.write_rc
+
+            def read(self, length: int, timeout_ms: int = 0):
+                item = self.read_effects.pop(0) if self.read_effects else []
+                if isinstance(item, Exception):
+                    raise item
+                return item
+
+            def error(self) -> str:
+                return "device disconnected"
+
+            def close(self) -> None:
+                self.closed = True
+
+        # Failed write (-1) must raise OSError rather than silently dropping frames
+        disp = Retro18Display()
+        disp._dev = FakeHidDevice(write_rc=-1)
+        with self.assertRaises(OSError):
+            disp.send_raw_segments(bytes(9))
+        with self.assertRaises(OSError):
+            disp.turn_off()
+
+        # poll_calc_button_event must propagate OSError on disconnect, while still returning
+        # False on normal timeout ([]) and True on a Calc button report (0x02 0xD1)
+        disp._dev = FakeHidDevice(read_effects=[[]])
+        self.assertFalse(disp.poll_calc_button_event())
+
+        disp._dev = FakeHidDevice(read_effects=[[0x02, 0xD1], []])
+        self.assertTrue(disp.poll_calc_button_event())
+
+        disp._dev = FakeHidDevice(read_effects=[OSError("read error")])
+        with self.assertRaises(OSError):
+            disp.poll_calc_button_event()
+
+        # open() must clear a previously cached path if the device is no longer enumerated
+        disp.path = b"stale-path"
+        with mock.patch("retro18_display.hid.enumerate", return_value=[]):
+            with self.assertRaises(RuntimeError):
+                disp.open()
+        self.assertIsNone(disp.path)
+        self.assertIsNone(disp._dev)
 
     def test_patched_firmware_and_dat_integrity(self) -> None:
         fw_path = ROOT / "extracted_assemblies" / "retro18_fw_v107_clock_mod.bin"

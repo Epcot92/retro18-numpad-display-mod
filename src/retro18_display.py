@@ -443,23 +443,50 @@ class Retro18Display:
         self.path: bytes | None = None
 
     def open(self) -> None:
+        self.close()
+        path: bytes | None = None
         for d in hid.enumerate(VID_8BITDO, PID_RETRO18):
             if d.get("usage_page") == VENDOR_USAGE_PAGE:
-                self.path = d["path"]
+                path = d["path"]
                 break
-        if not self.path:
+        if not path:
             raise RuntimeError(
                 f"8BitDo Retro 18 Numpad (VID 0x{VID_8BITDO:04X}, PID 0x{PID_RETRO18:04X}, "
                 f"UsagePage 0x{VENDOR_USAGE_PAGE:04X}) not found."
             )
-        self._dev = hid.device()
-        self._dev.open_path(self.path)
-        self._dev.set_nonblocking(False)
+        dev = hid.device()
+        try:
+            dev.open_path(path)
+            dev.set_nonblocking(False)
+        except Exception:
+            try:
+                dev.close()
+            except Exception:
+                pass
+            raise
+        self.path = path
+        self._dev = dev
 
     def close(self) -> None:
         if self._dev is not None:
-            self._dev.close()
+            try:
+                self._dev.close()
+            except Exception:
+                pass
             self._dev = None
+        self.path = None
+
+    def _write_packet(self, pkt: bytes) -> None:
+        if self._dev is None:
+            raise OSError("Device is not open")
+        written = self._dev.write(pkt)
+        if written <= 0:
+            err = ""
+            try:
+                err = self._dev.error() or ""
+            except Exception:
+                pass
+            raise OSError(f"HID write failed (returned {written}): {err}".strip())
 
     def __enter__(self) -> Retro18Display:
         self.open()
@@ -471,14 +498,14 @@ class Retro18Display:
     def get_firmware_version(self) -> float | None:
         """Query the active firmware version using stock command 81 05 00 21 01."""
         if self._dev is None:
-            raise RuntimeError("Device is not open")
+            raise OSError("Device is not open")
         pkt = bytearray(64)
         pkt[0] = REPORT_ID_OUT
         pkt[1] = 0x05
         pkt[2] = 0x00
         pkt[3] = 0x21
         pkt[4] = 0x01
-        self._dev.write(bytes(pkt))
+        self._write_packet(bytes(pkt))
         resp = self._dev.read(64, timeout_ms=500)
         if resp and len(resp) >= 3 and resp[0] == REPORT_ID_IN and resp[1] == 0x22:
             return resp[2] / 100.0
@@ -487,13 +514,10 @@ class Retro18Display:
     def poll_calc_button_event(self) -> bool:
         """Non-blockingly check for firmware Input Report 0x02 0xD1 (Calc shortcut button press)."""
         if self._dev is None:
-            return False
+            raise OSError("Device is not open")
         pressed = False
         while True:
-            try:
-                pkt = self._dev.read(64, timeout_ms=1)
-            except OSError:
-                break
+            pkt = self._dev.read(64, timeout_ms=1)
             if not pkt:
                 break
             if len(pkt) >= 2 and pkt[0] == REPORT_ID_IN and pkt[1] == 0xD1:
@@ -503,7 +527,7 @@ class Retro18Display:
     def send_raw_segments(self, seg_bytes: bytes, force_in_calc_mode: bool = False) -> None:
         """Send 9 raw 7-segment bytes via custom command 0x81 0xD0."""
         if self._dev is None:
-            raise RuntimeError("Device is not open")
+            raise OSError("Device is not open")
         if len(seg_bytes) != 9:
             raise ValueError(f"Expected 9 segment bytes, got {len(seg_bytes)}")
         pkt = bytearray(64)
@@ -511,7 +535,7 @@ class Retro18Display:
         pkt[1] = CMD_DISPLAY
         pkt[2] = 0x02 if force_in_calc_mode else 0x01
         pkt[3:12] = seg_bytes
-        self._dev.write(bytes(pkt))
+        self._write_packet(bytes(pkt))
 
     def show_text(self, text: str, align: str = "right", force_in_calc_mode: bool = False) -> bytes:
         """Encode `text` and display it on the 9-digit 7-segment display."""
@@ -522,12 +546,12 @@ class Retro18Display:
     def turn_off(self) -> None:
         """Turn off the 7-segment display via custom command 0x81 0xD0 0x00."""
         if self._dev is None:
-            raise RuntimeError("Device is not open")
+            raise OSError("Device is not open")
         pkt = bytearray(64)
         pkt[0] = REPORT_ID_OUT
         pkt[1] = CMD_DISPLAY
         pkt[2] = 0x00
-        self._dev.write(bytes(pkt))
+        self._write_packet(bytes(pkt))
 
 
 def run_interactive_daemon(
@@ -768,8 +792,8 @@ def run_interactive_daemon(
 
                 wake_event.wait(timeout=0.03)
                 wake_event.clear()
-            except OSError:
-                # Device unplugged or asleep — wait and automatically reconnect when available
+            except (OSError, ValueError):
+                # Device unplugged, switched on KVM, or asleep — wait and automatically reconnect when available
                 dev.close()
                 last_sent_bytes = b""
                 while True:
