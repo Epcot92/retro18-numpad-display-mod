@@ -202,10 +202,11 @@ pub struct App {
 }
 
 impl App {
-    const DAEMON_MODES: [(&'static str, &'static str); 6] = [
+    const DAEMON_MODES: [(&'static str, &'static str); 7] = [
         ("clock", "24h Clock"),
         ("date", "Date (MM-DD-YY)"),
         ("sys", "CPU & RAM %"),
+        ("gpu", "GPU % & Temp C"),
         ("stocks", "Stock Ticker"),
         ("lyrics", "YouTube Music Lyrics"),
         ("off", "Display Off"),

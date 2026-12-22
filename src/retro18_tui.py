@@ -43,6 +43,7 @@ DAEMON_MODES: list[tuple[str, str]] = [
     ("clock", "24h Clock"),
     ("date", "Date (MM-DD-YY)"),
     ("sys", "CPU & RAM %"),
+    ("gpu", "GPU % & Temp C"),
     ("stocks", "Stock Ticker"),
     ("lyrics", "YouTube Music Lyrics"),
     ("off", "Display Off"),

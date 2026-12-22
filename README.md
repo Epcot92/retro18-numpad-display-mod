@@ -19,9 +19,11 @@ Turns the stock 9-digit 7-segment LED screen into an active, multi-mode smart di
   - Marquee repeat modes (`Static`, `1x`, `2x`, `3x`, `5x`, `Continuous`)
   - Customizable hotkey triggers (`F1`–`F9` / `Ctrl+S`)
 - **System Resource Monitor**: Live CPU% and RAM% (`C 18 r 45`).
-- **Priority Notification API**: Push instant scrolling messages from any script or terminal over local UDP:
+- **Live GPU Usage & Temperature (°C)**: Zero-subprocess Windows NVML monitor (`nvml.dll`, with `nvidia-smi` fallback) showing GPU utilization and temperature (`G 42  65C`).
+- **Priority Notification API & Antigravity Lifecycle Hook**: Push instant scrolling messages from any script or terminal over local UDP (with configurable `--loops`), or auto-scroll completion/input alerts from Antigravity via `hooks.json` (dismissible anytime with the Calculator button):
   ```powershell
-  python src/retro18_display.py notify "HELLO WORLD"
+  python src/retro18_display.py notify "HELLO WORLD" --loops 3
+  python scripts/install_antigravity_hook.py
   ```
 - **Firmware Patch & Flasher**:
   - Injects a 64-byte vendor USB command (`0x81 0xD0`) at Flash `0x21200`
@@ -35,6 +37,7 @@ Turns the stock 9-digit 7-segment LED screen into an active, multi-mode smart di
 ```
 ├── src/
 │   ├── retro18_display.py       # Core HID interface & daemon
+│   ├── retro18_gpu.py           # NVML / nvidia-smi GPU usage & temperature monitor
 │   ├── retro18_tui.py           # Zero-dependency Python TUI Studio
 │   ├── retro18_lyrics.py        # YouTube Music / Windows Media synced lyrics engine
 │   ├── patch_retro18_fw.py      # TC32 firmware binary patcher & Yichip encryptor
@@ -43,11 +46,14 @@ Turns the stock 9-digit 7-segment LED screen into an active, multi-mode smart di
 │   ├── Cargo.toml
 │   └── src/main.rs
 ├── scripts/
-│   ├── setup_new_pc.bat         # Automated one-click setup script
-│   ├── launch_tui.bat           # Launcher for TUI Studio
-│   └── install_startup.py       # Windows Startup daemon installer
+│   ├── antigravity_notify_hook.py  # Antigravity Stop / ask_question UDP notifier hook
+│   ├── install_antigravity_hook.py # Installer for ~/.gemini/config/hooks.json
+│   ├── setup_new_pc.bat            # Automated one-click setup script
+│   ├── launch_tui.bat              # Launcher for TUI Studio
+│   └── install_startup.py          # Windows Startup daemon installer
 └── tests/
-    └── test_retro18_display.py  # Unit tests
+    ├── test_retro18_display.py  # Unit tests
+    └── test_gpu_and_hooks.py    # GPU monitor & Antigravity hook tests
 ```
 
 ---
@@ -68,9 +74,10 @@ Press the **Windows Calculator** key on the numpad to cycle modes:
 1. Live Clock (`HH-MM-SS`)
 2. Current Date (`MM-DD-YY`)
 3. Live CPU & RAM % (`C xx r yy`)
-4. Scrolling Stock Ticker
-5. YouTube Music Live Synced Lyrics
-6. Display Off / Stealth
+4. Live GPU Usage & Temp (`G xx  yyC`)
+5. Scrolling Stock Ticker
+6. YouTube Music Live Synced Lyrics
+7. Display Off / Stealth
 
 ### 3. Launch TUI Studio
 ```powershell

@@ -28,6 +28,8 @@ from typing import Callable, Sequence
 
 import hid
 
+from retro18_gpu import GpuStatsMonitor, format_gpu_stats_text
+
 VID_8BITDO = 0x2DC8
 PID_RETRO18 = 0x5203
 VENDOR_USAGE_PAGE = 0xFFA0
@@ -348,10 +350,14 @@ class NotificationListener:
             pass
 
 
-def send_daemon_notification(message: str, port: int = NOTIFY_UDP_PORT) -> bool:
+def send_daemon_notification(message: str, port: int = NOTIFY_UDP_PORT, loops: int = 1) -> bool:
     """Send a priority scrolling notification message to a running `retro18_display.py clock` daemon."""
+    if loops != 1:
+        payload = json.dumps({"cmd": "scroll", "text": message, "loops": loops}).encode("utf-8")
+    else:
+        payload = message.encode("utf-8")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.sendto(message.encode("utf-8"), ("127.0.0.1", port))
+        sock.sendto(payload, ("127.0.0.1", port))
     return True
 
 
@@ -564,11 +570,12 @@ def run_interactive_daemon(
     """Run the live display daemon with Windows Calculator button mode-cycling & priority notifications."""
     from retro18_lyrics import LiveLyricsSynchronizer
 
-    modes = ["clock", "date", "sys", "stocks", "lyrics", "off"]
+    modes = ["clock", "date", "sys", "gpu", "stocks", "lyrics", "off"]
     mode_names = {
         "clock": "24h/12h Live Clock",
         "date": "Current Date (MM-DD-YY)",
         "sys": "Live CPU & RAM Usage",
+        "gpu": "Live GPU Usage & Temp (C)",
         "stocks": f"Scrolling Stock & Crypto Ticker ({', '.join(s.replace('-USD', '') for s in tickers)})",
         "lyrics": "YouTube Music Live Synced Lyrics (Word/Phrase Punch-In)",
         "off": "Display Off / Stealth",
@@ -576,6 +583,7 @@ def run_interactive_daemon(
     state = {"idx": 0}
     wake_event = threading.Event()
     stats = SystemStatsMonitor()
+    gpu_stats = GpuStatsMonitor()
     ticker_monitor = StockTickerMonitor(symbols=tickers)
     ticker_monitor.start()
     lyrics_sync = LiveLyricsSynchronizer()
@@ -690,9 +698,10 @@ def run_interactive_daemon(
         "      1. Live Clock (HH-MM-SS)\n"
         "      2. Current Date (MM-DD-YY)\n"
         "      3. Live CPU & RAM % (C xx r yy)\n"
-        f"      4. Scrolling Stock Ticker ({', '.join(tickers)})\n"
-        "      5. YouTube Music Live Synced Lyrics (Word/Phrase Punch-In)\n"
-        "      6. Display Off (Stealth)\n"
+        "      4. Live GPU Usage & Temp (G xx  yyC)\n"
+        f"      5. Scrolling Stock Ticker ({', '.join(tickers)})\n"
+        "      6. YouTube Music Live Synced Lyrics (Word/Phrase Punch-In)\n"
+        "      7. Display Off (Stealth)\n"
         "  * Push a priority scrolling alert anytime from any terminal:\n"
         '      python src/retro18_display.py notify "HELLO WORLD"\n'
         "  * Press [CAL] anytime to use the built-in standalone calculator.",
@@ -701,7 +710,10 @@ def run_interactive_daemon(
 
     last_sent_bytes = b""
     last_sys_sample = 0.0
+    last_gpu_sample = 0.0
     cpu_pct, ram_pct = stats.sample()
+    gpu_pct: int | None = None
+    gpu_temp: int | None = None
 
     try:
         while True:
@@ -782,6 +794,11 @@ def run_interactive_daemon(
                             cpu_pct, ram_pct = stats.sample()
                             last_sys_sample = t_now
                         s = format_cpu_ram_text(cpu_pct, ram_pct)
+                    elif mode == "gpu":
+                        if t_now - last_gpu_sample >= 0.9 or len(last_sent_bytes) != 9 or wake_event.is_set():
+                            gpu_pct, gpu_temp = gpu_stats.sample()
+                            last_gpu_sample = t_now
+                        s = format_gpu_stats_text(gpu_pct, gpu_temp)
                     else:
                         s = "         "
 
@@ -806,6 +823,8 @@ def run_interactive_daemon(
                         pass
     except KeyboardInterrupt:
         print("\nStopped display daemon.")
+    finally:
+        gpu_stats.close()
 
 
 def main() -> None:
@@ -825,10 +844,11 @@ def main() -> None:
     )
     p_notify.add_argument("message", help="Notification message to scroll across the 9-digit screen")
     p_notify.add_argument("--speed", type=float, default=0.15, help="Seconds per scroll step (default: 0.15)")
+    p_notify.add_argument("--loops", type=int, default=1, help="Number of times to scroll (0 = continuous, default: 1)")
 
     p_clock = sub.add_parser(
         "clock",
-        help="Run live display daemon (cycles Clock / Date / CPU+RAM / Stock Ticker / Off with Calc shortcut key)",
+        help="Run live display daemon (cycles Clock / Date / CPU+RAM / GPU / Stock Ticker / Lyrics / Off with Calc shortcut key)",
     )
     p_clock.add_argument(
         "--format",
@@ -858,8 +878,8 @@ def main() -> None:
 
     if args.cmd == "notify":
         # Push to running daemon via UDP; also support standalone scrolling if device is not locked by daemon
-        send_daemon_notification(args.message)
-        print(f"Sent priority scrolling notification to daemon: {args.message!r}")
+        send_daemon_notification(args.message, loops=args.loops)
+        print(f"Sent priority scrolling notification to daemon: {args.message!r} (loops={args.loops})")
         return
 
     if args.cmd == "clock":
